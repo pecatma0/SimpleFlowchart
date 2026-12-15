@@ -101,11 +101,23 @@
   .pal-ghost svg { width:56px; height:32px; }
   .pal-ghost.ok { border-color:#16a34a; }
   #svg .edge-label { cursor:pointer; }
-  #svg .edge.esel path.edge-line { stroke:#2563eb; stroke-width:3; }
+  #svg .edge.esel path.edge-line, #svg .edge.esel path.edge-hop { stroke:#2563eb; stroke-width:3; }
+  #svg .hl path.edge-hop { stroke-width:2.2; }
   #svg .edge-label.esel rect { stroke:#2563eb; stroke-width:1.5; }
   #svg .node.drop-target > :first-child { stroke:#16a34a; stroke-width:3.5; }
   #svg .node.sel > :first-child { stroke:#2563eb !important; }
   #svg .dim { opacity:0.3; }
+#svg .fdim { opacity:0.12; }
+#flowSel { max-width:240px; }
+#svg .flow-legend-item { cursor:pointer; }
+#svg .flow-legend-item:hover rect.lg-bg { stroke:#2563eb; }
+#svg .flow-legend-item.active rect.lg-bg { stroke:#2563eb; stroke-width:2; }
+header select#flowSel[hidden], header label[for=flowSel][hidden] { display:none; }
+#props .flows-edit { list-style:none; padding:0; margin:0; }
+#props .flows-edit li { display:flex; gap:4px; align-items:center; margin:3px 0; }
+#props .flows-edit input[type=text] { flex:1; min-width:0; }
+#props .flows-edit .cnt { color:var(--sub); font-size:11px; width:34px; text-align:right; }
+#svg .edge-note-mark { cursor:help; }
   #svg .lane-resize { fill:#2563eb; fill-opacity:0; cursor:col-resize; }
   #svg .lane-resize.lr { cursor:row-resize; }
   #svg .lane-resize:hover, #svg.lane-resizing .lane-resize.active { fill-opacity:.25; }
@@ -146,6 +158,9 @@
     <option value="LR">左 → 右</option>
   </select>
   <label class="chk" title="担当者（lane）ごとに縦の枠で分類し、ノードを担当者の色で表示"><input type="checkbox" id="chkLane"> 担当者レーン</label>
+  <label class="chk" title="線の説明（note）を図の上に表示。オフのときは線のラベル横の ⓘ にマウスを乗せると表示"><input type="checkbox" id="chkENote"> 線の説明</label>
+  <label for="flowSel" id="flowSelLabel" hidden>系統</label>
+  <select id="flowSel" hidden title="線の系統（報告場所などによるフローの分岐）で絞り込み表示"><option value="">すべて表示</option></select>
   <span class="sep"></span>
   <button type="button" id="btnSvg">SVG出力</button>
   <button type="button" id="btnPng">PNG出力</button>
@@ -215,7 +230,9 @@
         <tr><td>connector</td><td>結合子（円）</td></tr>
       </table>
       <div>ノード任意項目: <code>color</code>(塗り), <code>borderColor</code>, <code>textColor</code>, <code>note</code>(ツールチップ), <code>x</code>/<code>y</code>(中心座標。指定すると手動配置)<br>
-      線任意項目: <code>label</code>, <code>color</code>, <code>style</code>:"dashed"<br>
+      線任意項目: <code>label</code>, <code>color</code>, <code>style</code>:"dashed", <code>note</code>(線の説明), <code>flow</code>(系統ID。配列で複数可)<br>
+      線の説明: 線の <code>"note"</code> に書いた説明は、線にマウスを乗せると表示。ルートの <code>"showEdgeNotes": true</code> またはツールバーの「線の説明」で図の上に表示（PNG/SVG出力にも入る）<br>
+      線の系統: ルートに <code>"flows": [{"id":"market","name":"市場不具合","color":"#e97132"}, ...]</code>。線の <code>"flow"</code> で系統を指定すると系統の色で描き、凡例を表示。ツールバーの「系統」または凡例クリックでその系統だけを強調表示<br>
       担当者レーン: ルートに <code>"swimlane": true</code>、ノードに <code>"lane": "担当者名"</code>（省略時はラベル先頭の【担当者】）。<code>"lanes": ["品証担当", {"name":"製造担当","color":"#dcfce7"}]</code> で順序・色を指定<br>
       線の経路: <code>"route": {"from":{"side":"bottom","off":0}, "to":{"side":"top","off":0}, "via":[[x,y],...]}</code>（線を選択して○・□のドラッグで設定）<br>
       線は <code>edges</code> の代わりにノード側で <code>"next": ["p1", {"to":"e","label":"はい"}]</code> とも書けます。<br>
@@ -277,6 +294,8 @@ const TYPE_STYLE = {
   connector:  { fill:'#ffffff', stroke:'#374151' }
 };
 const EDGE_COLOR = '#475569';
+const HOP_R = 5;                 // 交差箇所で横方向の線が跨ぐ半円の半径
+const HOP_DASH = '1.5 1.5';      // 跨ぐ半円の点線のパターン
 
 const SAMPLE = {
   title: 'サーバ障害対応フロー（サンプル）',
@@ -405,6 +424,25 @@ function parseModel(data) {
     nodes.push(n); map.set(id, n);
   });
 
+  // 線の系統（報告場所などでフローが分かれることを線の色で示す）
+  const flowDefs = [];
+  (Array.isArray(data.flows) ? data.flows : []).forEach((f, i) => {
+    const o = f && typeof f === 'object' ? f : { id: f };
+    const id = o.id != null ? String(o.id).trim() : '';
+    if (!id) { warnings.push(`flows[${i}] に id がありません（スキップ）`); return; }
+    if (flowDefs.some(x => x.id === id)) { warnings.push(`系統 id "${id}" が重複しています（2件目以降はスキップ）`); return; }
+    flowDefs.push({ id, name: o.name != null && String(o.name).trim() ? String(o.name) : id, color: o.color || null, defined: true });
+  });
+  const flowIdsOf = (v, where) => {
+    if (v == null || v === '') return [];
+    const ids = [...new Set((Array.isArray(v) ? v : [v]).map(x => String(x).trim()).filter(Boolean))];
+    ids.forEach(id => {
+      if (flowDefs.some(f => f.id === id)) return;
+      warnings.push(`${where}: 系統 "${id}" が flows に定義されていません（自動で追加）`);
+      flowDefs.push({ id, name: id, color: null, defined: false });
+    });
+    return ids;
+  };
   const edges = [];
   const addEdge = (from, to, label, extra, where, idx) => {
     const a = map.get(String(from)), b = map.get(String(to));
@@ -412,7 +450,9 @@ function parseModel(data) {
     edges.push({
       from: a, to: b, label: label != null ? String(label) : '', idx,
       color: extra.color || null, dashed: extra.style === 'dashed' || extra.dashed === true,
-      userRoute: parseRoute(extra.route)
+      userRoute: parseRoute(extra.route),
+      note: extra.note != null ? String(extra.note) : (extra.description != null ? String(extra.description) : ''),
+      flows: flowIdsOf(extra.flow, where)
     });
   };
   const edgeList = data.edges || data.links || [];
@@ -446,7 +486,9 @@ function parseModel(data) {
       ? { name: String(l.name ?? '').trim(), color: l.color || null, width: Number.isFinite(+l.width) && +l.width > 0 ? +l.width : null }
       : { name: String(l ?? '').trim(), color: null, width: null }).filter((l, i, a) => l.name && a.findIndex(x => x.name === l.name) === i),
     laneOrigin: data.laneOrigin != null && Number.isFinite(+data.laneOrigin) ? +data.laneOrigin : null,
-    laneDir: data.laneDir === 'LR' || data.laneDir === 'TB' ? data.laneDir : null
+    laneDir: data.laneDir === 'LR' || data.laneDir === 'TB' ? data.laneDir : null,
+    flows: assignFlowColors(flowDefs),
+    showEdgeNotes: data.showEdgeNotes === true
   };
 }
 
@@ -514,19 +556,62 @@ function simplify(pts) {
   }
   return out;
 }
-/* 角を丸めた SVG パス */
-function roundedPath(pts, r = 7) {
+/* 横方向の区間 s にある跨ぎ位置を、進む向きの順に並べて返す（[開始 x, 終了 x, y, 向き] の一覧） */
+function hopSpans(pts, hops, s) {
+  const xs = hops && hops.get(s);
+  if (!xs) return [];
+  const [ax, y] = pts[s], dir = pts[s + 1][0] > ax ? 1 : -1;
+  return xs.slice().sort((p, q) => (p - q) * dir).map(x => [x - dir * HOP_R, x + dir * HOP_R, y, dir]);
+}
+/* 角を丸めた SVG パス。hops：区間番号 → 跨ぐ位置の x の一覧（跨ぐ位置では線を途切れさせ、半円は hopArcsPath で別に描く） */
+function roundedPath(pts, r = 7, hops = null) {
   let d = `M${r1(pts[0][0])},${r1(pts[0][1])}`;
+  const hopD = s => hopSpans(pts, hops, s).map(([x0, x1, y]) => ` L${r1(x0)},${r1(y)} M${r1(x1)},${r1(y)}`).join('');
   for (let i = 1; i < pts.length - 1; i++) {
     const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
     const l1 = Math.hypot(x1 - x0, y1 - y0), l2 = Math.hypot(x2 - x1, y2 - y1);
     const rr = Math.min(r, l1 / 2, l2 / 2);
     if (!l1 || !l2) continue;
+    d += hopD(i - 1);
     d += ` L${r1(x1 - (x1 - x0) / l1 * rr)},${r1(y1 - (y1 - y0) / l1 * rr)}`;
     d += ` Q${r1(x1)},${r1(y1)} ${r1(x1 + (x2 - x1) / l2 * rr)},${r1(y1 + (y2 - y1) / l2 * rr)}`;
   }
   const last = pts[pts.length - 1];
-  return d + ` L${r1(last[0])},${r1(last[1])}`;
+  return d + hopD(pts.length - 2) + ` L${r1(last[0])},${r1(last[1])}`;
+}
+/* 跨ぐ半円だけのパス（どちら向きの線でも上に膨らむ） */
+function hopArcsPath(pts, hops) {
+  let d = '';
+  for (let s = 0; s < pts.length - 1; s++)
+    hopSpans(pts, hops, s).forEach(([x0, x1, y, dir]) => { d += `M${r1(x0)},${r1(y)} A${HOP_R},${HOP_R} 0 0 ${dir > 0 ? 1 : 0} ${r1(x1)},${r1(y)} `; });
+  return d.trim();
+}
+/* 線どうしの交差箇所を求める：横方向の区間が、別の線の縦方向の区間と交わる位置で跨ぐ。
+ * 曲がり角に近すぎる交差（半円が角の丸めと重なる）と、近接する交差は跨ぎを付けない／まとめる。
+ * 戻り値：線 → Map(区間番号 → 跨ぐ x の一覧) */
+function computeHops(edges) {
+  const H = [], V = [];
+  edges.forEach(e => {
+    const P = e.path;
+    if (!P || e.from === e.to) return;
+    for (let i = 1; i < P.length; i++) {
+      const a = P[i - 1], b = P[i];
+      if (Math.abs(a[1] - b[1]) < 0.5 && Math.abs(a[0] - b[0]) > 0.5) H.push({ e, s: i - 1, y: a[1], lo: Math.min(a[0], b[0]), hi: Math.max(a[0], b[0]) });
+      else if (Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) > 0.5) V.push({ e, x: a[0], lo: Math.min(a[1], b[1]), hi: Math.max(a[1], b[1]) });
+    }
+  });
+  const margin = HOP_R + 8, out = new Map();
+  H.forEach(h => {
+    const xs = [];
+    V.forEach(v => {
+      if (v.e === h.e || v.x <= h.lo + margin || v.x >= h.hi - margin || h.y <= v.lo + 1 || h.y >= v.hi - 1) return;
+      if (!xs.some(x => Math.abs(x - v.x) < HOP_R * 2 + 2)) xs.push(v.x);
+    });
+    if (!xs.length) return;
+    if (!out.has(h.e)) out.set(h.e, new Map());
+    out.get(h.e).set(h.s, xs);
+  });
+  return out;
 }
 /* 折れ線の始点から dist の位置 */
 function pointAt(pts, dist) {
@@ -2100,6 +2185,99 @@ function applyLanePrefix(model) {
 }
 /* モデルの状態に応じたレイアウトを選ぶ（通常／手動 × レーンなし／あり） */
 function layoutModel(model, dir) {
+  return addFlowLegend(model, layoutModelCore(model, dir));
+}
+
+/* ===================== 線の系統（フローの分岐を線の色で示す） ===================== */
+const FLOW_PALETTE = ['#e97132', '#156082', '#16a34a', '#9333ea', '#db2777', '#0891b2', '#ca8a04', '#4f46e5'];
+const FLOW_LEGEND_ROW = 22;
+function assignFlowColors(defs) {
+  defs.forEach((f, i) => { f.stroke = toHex(f.color) || FLOW_PALETTE[i % FLOW_PALETTE.length]; });
+  return defs;
+}
+const flowById = (model, id) => model.flows.find(f => f.id === id);
+function edgeColor(model, e) {
+  if (e.color) return e.color;
+  const f = e.flows && e.flows.length ? flowById(model, e.flows[0]) : null;
+  return f ? f.stroke : EDGE_COLOR;
+}
+function addFlowLegend(model, res) {
+  res.legend = null;
+  const used = model.flows.filter(f => model.edges.some(e => e.flows.includes(f.id)));
+  if (!used.length) return res;
+  const x0 = res.x0 || 0, y0 = res.y0 || 0;
+  const items = used.map(f => {
+    const cnt = model.edges.filter(e => e.flows.includes(f.id)).length;
+    const text = `${f.name}（${cnt}本）`;
+    return { id: f.id, color: f.stroke, text, w: 44 + tw(text, 12) + 12 };
+  });
+  const head = '系統（線の色）';
+  const w = Math.max(tw(head, 12, true) + 16, ...items.map(it => it.w)) + 16;
+  const h = 28 + items.length * FLOW_LEGEND_ROW + 6;
+  const lx = x0 + MARGIN, ly = y0 + res.H - MARGIN + 20;
+  res.legend = { x: lx, y: ly, w, h, head, items };
+  res.H += h + 20;
+  res.W = Math.max(res.W, w + MARGIN * 2);
+  return res;
+}
+function drawFlowLegend(parent, lg) {
+  const g = el('g', { class: 'flow-legend' }, parent);
+  el('rect', { x: r1(lg.x), y: r1(lg.y), width: r1(lg.w), height: lg.h, rx: 6, fill: '#ffffff', stroke: '#cbd5e1' }, g);
+  const t = el('text', { x: r1(lg.x + 10), y: r1(lg.y + 15), 'font-size': 12, 'font-weight': 'bold', 'font-family': FONT_FAMILY, fill: '#334155', 'dominant-baseline': 'central' }, g);
+  t.textContent = lg.head;
+  lg.items.forEach((it, i) => {
+    const y = lg.y + 28 + i * FLOW_LEGEND_ROW;
+    const ig = el('g', { class: 'flow-legend-item', 'data-flow': it.id }, g);
+    el('rect', { class: 'lg-bg', x: r1(lg.x + 4), y: r1(y), width: r1(lg.w - 8), height: FLOW_LEGEND_ROW - 2, rx: 4, fill: '#ffffff', 'fill-opacity': 0.01, stroke: 'none' }, ig);
+    const cy = r1(y + (FLOW_LEGEND_ROW - 2) / 2);
+    el('line', { x1: r1(lg.x + 12), y1: cy, x2: r1(lg.x + 40), y2: cy, stroke: it.color, 'stroke-width': 3 }, ig);
+    el('path', { d: `M${r1(lg.x + 34)},${r1(cy - 4)} L${r1(lg.x + 42)},${cy} L${r1(lg.x + 34)},${r1(cy + 4)} z`, fill: it.color }, ig);
+    const tx = el('text', { x: r1(lg.x + 50), y: cy, 'font-size': 12, 'font-family': FONT_FAMILY, fill: '#1f2937', 'dominant-baseline': 'central' }, ig);
+    tx.textContent = it.text;
+    el('title', null, ig).textContent = 'クリックでこの系統だけを強調表示（もう一度クリックで解除）';
+  });
+}
+let flowFilter = '';
+function applyFlowFilter() {
+  const svg = els.svg;
+  svg.querySelectorAll('.fdim').forEach(x => x.classList.remove('fdim'));
+  svg.querySelectorAll('.flow-legend-item').forEach(x => x.classList.toggle('active', !!flowFilter && x.dataset.flow === flowFilter));
+  if (!flowFilter || !current || !current.model.flows || !flowById(current.model, flowFilter)) return;
+  const on = new Set(), nodes = new Set();
+  current.model.edges.forEach(e => { if (e.flows.includes(flowFilter)) { on.add(e.idx); nodes.add(e.from.id); nodes.add(e.to.id); } });
+  svg.querySelectorAll('.edge, .edge-label').forEach(g => { if (!on.has(+g.dataset.idx)) g.classList.add('fdim'); });
+  svg.querySelectorAll('.node').forEach(g => { if (!nodes.has(g.dataset.id)) g.classList.add('fdim'); });
+}
+function setFlowFilter(id) {
+  flowFilter = id || '';
+  $('flowSel').value = flowFilter;
+  applyFlowFilter();
+  if (flowFilter && current) {
+    const f = flowById(current.model, flowFilter);
+    const n = current.model.edges.filter(e => e.flows.includes(flowFilter)).length;
+    if (f) els.status.textContent = `系統「${f.name}」を強調表示中（線 ${n} 本）　凡例をもう一度クリック、またはツールバーの「系統」で解除`;
+  } else updateStatus();
+}
+function updateFlowSelect(model) {
+  const sel = $('flowSel'), has = model.flows.length > 0;
+  sel.hidden = !has; $('flowSelLabel').hidden = !has;
+  if (!flowById(model, flowFilter)) flowFilter = '';
+  sel.innerHTML = '<option value="">すべて表示</option>' + model.flows.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
+  sel.value = flowFilter;
+}
+
+/* ===================== 線の説明（note） =====================
+ * 線の "note" に説明を書く。マウスを乗せるとツールチップで表示。
+ * "showEdgeNotes": true（ツールバー「線の説明」）のときは図の上にラベルと一緒に表示する。 */
+const ENOTE_FONT = 11, ENOTE_LINE = 15, ENOTE_MAXW = 200;
+function edgeTip(e) {
+  return `${e.from.label.split('\n')[0]} → ${e.to.label.split('\n')[0]}${e.label ? '\n［' + e.label + '］' : ''}${e.note ? '\n' + e.note : ''}`;
+}
+function setShowEdgeNotes(on) {
+  commit(d => { if (on) d.showEdgeNotes = true; else delete d.showEdgeNotes; });
+}
+
+function layoutModelCore(model, dir) {
   if (model.swimlane) {
     if (!model.lanes) resolveLanes(model);
     // 手動配置の位置・レーンの記録は記録時の方向のもの。表示方向が違う場合は自動配置で表示する
@@ -2193,12 +2371,18 @@ function draw(model, res) {
     });
   }
   const gEdges = el('g', null, content), gNodes = el('g', null, content), gLabels = el('g', null, content);
+  const hops = computeHops(res.edges);
   res.edges.forEach(e => {
-    const color = e.color || EDGE_COLOR;
-    const g = el('g', { class: 'edge', 'data-from': e.from.id, 'data-to': e.to.id, 'data-idx': e.idx }, gEdges);
-    el('path', { class: 'edge-hit', d: roundedPath(e.path), fill: 'none', stroke: '#000', 'stroke-opacity': 0, 'stroke-width': 12 }, g);
-    el('path', { class: 'edge-line', d: roundedPath(e.path), fill: 'none', stroke: color, 'stroke-width': 1.6,
+    const eh = hops.get(e) || null;
+    const color = edgeColor(model, e);
+    const g = el('g', { class: 'edge', 'data-from': e.from.id, 'data-to': e.to.id, 'data-idx': e.idx, 'data-flows': e.flows && e.flows.length ? e.flows.join(' ') : null }, gEdges);
+    el('title', null, g).textContent = edgeTip(e);
+    const d = roundedPath(e.path, 7, eh);
+    el('path', { class: 'edge-hit', d: eh ? roundedPath(e.path) : d, fill: 'none', stroke: '#000', 'stroke-opacity': 0, 'stroke-width': 12 }, g);
+    el('path', { class: 'edge-line', d, fill: 'none', stroke: color, 'stroke-width': 1.6,
       'stroke-dasharray': e.dashed ? '6 4' : null, 'marker-end': markerFor(color) }, g);
+    // 交差箇所の跨ぎ（細かい点線の半円）
+    if (eh) el('path', { class: 'edge-hop', d: hopArcsPath(e.path, eh), fill: 'none', stroke: color, 'stroke-width': 1.4, 'stroke-dasharray': HOP_DASH, 'pointer-events': 'none' }, g);
     e.g = g;
   });
   model.nodes.forEach(n => {
@@ -2208,22 +2392,78 @@ function draw(model, res) {
     [['top', n.X, n.Y - n.h / 2], ['bottom', n.X, n.Y + n.h / 2], ['left', n.X - n.w / 2 + hb, n.Y], ['right', n.X + n.w / 2 - hb, n.Y]]
       .forEach(([side, x, y]) => el('circle', { class: 'handle', 'data-side': side, cx: r1(x), cy: r1(y), r: 5 }, g));
   });
+  const placedBoxes = [];
   res.edges.forEach(e => {
-    if (!e.label) return;
-    const lines = wrapText(e.label, 160);
-    const lw = Math.max(...lines.map(l => tw(l, 12))) + 10, lh = lines.length * 16 + 4;
+    const showNote = !!(e.note && model.showEdgeNotes);
+    if (!e.label && !e.note) return;
+    if (!e.label && !showNote) {
+      // 説明だけある線：中点に ⓘ を置き、マウスを乗せると説明を表示
+      const [mx, my] = pointAt(e.path, pathLength(e.path) / 2);
+      const g = el('g', { class: 'edge-label edge-note-mark', 'data-from': e.from.id, 'data-to': e.to.id, 'data-idx': e.idx }, gLabels);
+      el('circle', { cx: r1(mx), cy: r1(my), r: 7, fill: '#ffffff', stroke: edgeColor(model, e), 'stroke-width': 1.2 }, g);
+      const it = el('text', { x: r1(mx), y: r1(my), 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 10, 'font-weight': 'bold', 'font-family': FONT_FAMILY, fill: edgeColor(model, e) }, g);
+      it.textContent = 'i';
+      el('title', null, g).textContent = edgeTip(e);
+      return;
+    }
+    const lines = e.label ? wrapText(e.label, 160) : [];
+    const nlines = showNote ? wrapText(e.note, ENOTE_MAXW) : [];
+    const mark = !!(e.note && !showNote);
+    const lw = Math.max(0, ...lines.map(l => tw(l, 12) + (mark ? 14 : 0)), ...nlines.map(l => tw(l, ENOTE_FONT))) + 10;
+    const lh0 = lines.length * 16, nh = nlines.length * ENOTE_LINE + (nlines.length && lines.length ? 4 : 0);
+    const lh = lh0 + nh + 4;
     const p = e.path, horiz = p.length > 1 && Math.abs(p[1][1] - p[0][1]) < 0.5;
     const total = pathLength(p);
     const dist = e.labelMid ? total / 2 : Math.min(Math.max(26, (horiz ? lw : lh) / 2 + 8), total / 2);
-    const [cx, cy] = pointAt(p, dist);
+    let [cx, cy] = pointAt(p, dist);
+    if (showNote) {
+      // 説明つきの箱は大きいので、線上でノードや他の箱と重なりにくい位置を選ぶ
+      const ov = (x, y) => {
+        const L = x - lw / 2, T = y - lh / 2, Rr = x + lw / 2, B = y + lh / 2;
+        let a = 0;
+        const add = (l, t, r, b, wgt) => { const w = Math.min(Rr, r) - Math.max(L, l), h = Math.min(B, b) - Math.max(T, t); if (w > 0 && h > 0) a += w * h * wgt; };
+        model.nodes.forEach(n => add(n.X - n.w / 2 - 4, n.Y - n.h / 2 - 4, n.X + n.w / 2 + 4, n.Y + n.h / 2 + 4, 3));
+        placedBoxes.forEach(b => add(b[0], b[1], b[2], b[3], 2));
+        return a;
+      };
+      let best = null;
+      [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88].forEach(f => {
+        const [x, y] = pointAt(p, total * f);
+        const sc = ov(x, y) + Math.abs(f - 0.5) * 40;
+        if (!best || sc < best[0]) best = [sc, x, y];
+      });
+      [, cx, cy] = best;
+    }
+    placedBoxes.push([cx - lw / 2, cy - lh / 2, cx + lw / 2, cy + lh / 2]);
     const g = el('g', { class: 'edge-label', 'data-from': e.from.id, 'data-to': e.to.id, 'data-idx': e.idx }, gLabels);
-    el('rect', { x: r1(cx - lw / 2), y: r1(cy - lh / 2), width: r1(lw), height: lh, rx: 3, fill: '#ffffff', 'fill-opacity': 0.92, stroke: '#e5e7eb' }, g);
-    const t = el('text', { 'text-anchor': 'middle', 'font-size': 12, 'font-family': FONT_FAMILY, fill: e.color || '#334155' }, g);
-    lines.forEach((l, i) => {
-      const s = el('tspan', { x: r1(cx), y: r1(cy - (lines.length - 1) * 8 + i * 16), 'dominant-baseline': 'central' }, t);
-      s.textContent = l;
-    });
+    const ec = edgeColor(model, e), lc = e.color || (e.flows && e.flows.length ? ec : '#334155');
+    el('rect', { x: r1(cx - lw / 2), y: r1(cy - lh / 2), width: r1(lw), height: r1(lh), rx: 3, fill: '#ffffff', 'fill-opacity': 0.92, stroke: showNote ? ec : '#e5e7eb', 'stroke-dasharray': showNote ? '3 2' : null }, g);
+    const top = cy - lh / 2 + 2;
+    if (lines.length) {
+      const t = el('text', { 'text-anchor': 'middle', 'font-size': 12, 'font-family': FONT_FAMILY, fill: lc }, g);
+      lines.forEach((l, i) => {
+        const s = el('tspan', { x: r1(cx - (mark ? 7 : 0)), y: r1(top + 8 + i * 16), 'dominant-baseline': 'central' }, t);
+        s.textContent = l;
+      });
+      if (mark) {
+        const mx = cx + (lw - 10) / 2 - 6, my = top + 8;
+        el('circle', { class: 'edge-note-mark', cx: r1(mx), cy: r1(my), r: 5.5, fill: '#ffffff', stroke: ec, 'stroke-width': 1 }, g);
+        const it = el('text', { x: r1(mx), y: r1(my), 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 9, 'font-weight': 'bold', 'font-family': FONT_FAMILY, fill: ec }, g);
+        it.textContent = 'i';
+      }
+    }
+    if (nlines.length) {
+      const ny = top + lh0 + (lines.length ? 4 : 0);
+      if (lines.length) el('line', { x1: r1(cx - lw / 2 + 4), y1: r1(ny - 2), x2: r1(cx + lw / 2 - 4), y2: r1(ny - 2), stroke: '#e5e7eb' }, g);
+      const t2 = el('text', { 'text-anchor': 'start', 'font-size': ENOTE_FONT, 'font-family': FONT_FAMILY, fill: '#475569' }, g);
+      nlines.forEach((l, i) => {
+        const s = el('tspan', { x: r1(cx - lw / 2 + 5), y: r1(ny + ENOTE_LINE / 2 + i * ENOTE_LINE), 'dominant-baseline': 'central' }, t2);
+        s.textContent = l;
+      });
+    }
+    if (e.note) el('title', null, g).textContent = edgeTip(e);
   });
+  if (res.legend) drawFlowLegend(content, res.legend);
   current = { model, res };
 }
 
@@ -2287,7 +2527,7 @@ function normalizeDoc(d) {
   d.nodes.forEach(n => {
     if (!n || typeof n !== 'object' || n.next == null) return;
     (Array.isArray(n.next) ? n.next : [n.next]).forEach(t => {
-      if (t && typeof t === 'object') { const o = { from: n.id, to: t.to ?? t.id }; ['label','color','style'].forEach(k => { if (t[k] != null) o[k] = t[k]; }); list.push(o); }
+      if (t && typeof t === 'object') { const o = { from: n.id, to: t.to ?? t.id }; ['label','color','style','flow','note','description'].forEach(k => { if (t[k] != null) o[k] = t[k]; }); list.push(o); }
       else list.push({ from: n.id, to: t });
     });
     delete n.next;
@@ -2496,6 +2736,33 @@ function laneEntries(d, rename = {}, keepWidth = true) {
     if (l.color) o.color = l.color;
     if (keepWidth && p && p.width) o.width = p.width;
     return o;
+  });
+}
+function flowEntries() {
+  return current.model.flows.map(f => { const o = { id: f.id, name: f.name }; if (f.color) o.color = f.color; else if (!f.defined) o.color = f.stroke; return o; });
+}
+function editFlow(i, patch) {
+  const f = current.model.flows[i];
+  if (!f || (patch.name !== undefined && !patch.name)) { renderProps(); return; }
+  commit(d => { d.flows = flowEntries(); Object.assign(d.flows[i], patch); });
+}
+function addFlow() {
+  const ids = new Set(current.model.flows.map(f => f.id));
+  let k = 1; while (ids.has('flow' + k)) k++;
+  commit(d => { d.flows = [...flowEntries(), { id: 'flow' + k, name: '系統' + k, color: FLOW_PALETTE[current.model.flows.length % FLOW_PALETTE.length] }]; });
+}
+function deleteFlow(i) {
+  const f = current.model.flows[i]; if (!f) return;
+  const cnt = current.model.edges.filter(e => e.flows.includes(f.id)).length;
+  if (cnt && !confirm(`系統「${f.name}」を削除しますか？ 線 ${cnt} 本の系統指定も外します。`)) return;
+  commit(d => {
+    d.flows = flowEntries().filter((_, j) => j !== i);
+    if (!d.flows.length) delete d.flows;
+    d.edges.forEach(e => {
+      if (!e || e.flow == null) return;
+      const v = (Array.isArray(e.flow) ? e.flow : [e.flow]).filter(x => String(x) !== f.id);
+      if (!v.length) delete e.flow; else e.flow = v.length === 1 ? v[0] : v;
+    });
   });
 }
 function renameLane(i, name) {
@@ -2807,7 +3074,8 @@ function toggleNodeSelection(id) {
 }
 function selectEdge(idx) { state.sel = { kind: 'edge', idx }; applySelection(); renderProps(); showTab('props'); }
 
-function applySelection() {
+function applySelection() { applySelectionCore(); applyFlowFilter(); }
+function applySelectionCore() {
   const svg = els.svg;
   svg.querySelectorAll('.dim,.hl,.sel,.esel').forEach(x => x.classList.remove('dim', 'hl', 'sel', 'esel'));
   svg.querySelectorAll('.edge-editor').forEach(x => x.remove());
@@ -2948,12 +3216,16 @@ function renderProps() {
     P.innerHTML = `
       <h2>線 <span class="badge">${esc(e.from)} → ${esc(e.to)}</span></h2>
       <div class="f"><label for="pf-elabel">ラベル</label><input type="text" id="pf-elabel" data-f="label" value="${esc(e.label ?? '')}" placeholder="例: はい / いいえ"></div>
+      <div class="f"><label for="pf-enote">説明（マウスを乗せると表示／「線の説明」オンで図に表示）</label><textarea id="pf-enote" data-f="enote" rows="3" placeholder="例: 市場からの報告の場合のみ">${esc(e.note ?? e.description ?? '')}</textarea></div>
       <div class="f"><label for="pf-from">接続元</label><select id="pf-from" data-f="from">${opts(e.from)}</select></div>
       <div class="f"><label for="pf-to">接続先</label><select id="pf-to" data-f="to">${opts(e.to)}</select></div>
       <div class="f"><label>スタイル</label><div class="row">
         <label class="row"><input type="checkbox" data-f="dashed" ${e.style === 'dashed' ? 'checked' : ''}> 破線</label>
       </div></div>
-      <div class="f"><label>色</label><div class="colors">${colorField('color', '線', e.color, EDGE_COLOR)}</div></div>
+      <div class="f"><label for="pf-flow">系統</label><select id="pf-flow" data-f="flow">
+        <option value="">（なし）</option>${(current.model.flows || []).map(f => `<option value="${esc(f.id)}" ${String(Array.isArray(e.flow) ? e.flow[0] : e.flow) === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
+        <div class="hint">系統を指定すると、色を指定していない線は系統の色で描かれます。系統はフローチャート全体のプロパティで追加・編集できます。</div></div>
+      <div class="f"><label>色</label><div class="colors">${colorField('color', '線', e.color, toHex(edgeColor(current.model, { color: null, flows: e.flow == null ? [] : (Array.isArray(e.flow) ? e.flow.map(String) : [String(e.flow)]) })) || EDGE_COLOR)}</div></div>
       <div class="actions">
         <button type="button" data-act="reverse">⇄ 向きを反転</button>
         <button type="button" class="danger" data-act="delete">削除</button>
@@ -2982,6 +3254,16 @@ function renderProps() {
           <button type="button" class="mini" data-act="lane-del" data-i="${i}" ${cnt ? 'disabled' : ''} title="ノードが無いレーンだけ削除できます">✕</button></li>`; }).join('')}</ul>
         <div class="actions"><button type="button" data-act="lane-add">＋ レーンを追加</button></div>
         <div class="hint">名前を変えると、そのレーンのノードの担当者も変わります。数値欄またはレーンの境界線のドラッグで幅を変えられます（右側のレーンはいっしょに移動）。↑↓で並べ替えると自動配置し直します。</div></div>` : ''}
+      <label class="row"><input type="checkbox" data-f="showEdgeNotes" ${d.showEdgeNotes === true ? 'checked' : ''}> 線の説明（note）を図に表示</label>
+      <div class="hint">説明のある線 ${current ? current.model.edges.filter(e => e.note).length : 0} 本。オフのときはラベル横の ⓘ にマウスを乗せると表示します。</div>
+      ${current ? `<div class="f"><label>線の系統（報告場所などによるフローの分岐）</label><ul class="flows-edit">${current.model.flows.map((f, i) => {
+        const cnt = current.model.edges.filter(e => e.flows.includes(f.id)).length;
+        return `<li><input type="color" data-f="flow-color" data-i="${i}" value="${esc(f.stroke)}" aria-label="${esc(f.name)} の色">
+          <input type="text" data-f="flow-name" data-i="${i}" value="${esc(f.name)}" aria-label="系統名" title="ID: ${esc(f.id)}"><span class="cnt">${cnt}本</span>
+          <button type="button" class="mini" data-act="flow-show" data-i="${i}" title="この系統だけ強調表示">👁</button>
+          <button type="button" class="mini" data-act="flow-del" data-i="${i}" title="系統を削除（線の系統指定も外します）">✕</button></li>`; }).join('') || '<li class="hint">なし</li>'}</ul>
+        <div class="actions"><button type="button" data-act="flow-add">＋ 系統を追加</button></div>
+        <div class="hint">線を選択して「系統」を指定すると、その系統の色で線を描き、図の下に凡例を表示します。凡例をクリックするとその系統だけを強調表示します。</div></div>` : ''}
       <p class="hint">ノード ${current ? current.model.nodes.length : 0} 件 ／ 線 ${current ? current.model.edges.length : 0} 本 ／ 配置: ${isManual() ? '手動（「自動整列」で自動に戻せます）' : '自動'}</p>
       <div class="f"><label>マウス操作</label>
       <ul class="guide">
@@ -2996,6 +3278,7 @@ function renderProps() {
         <li>図形を追加しても既存ノードの位置は変わりません（必要なら下流側をずらして場所を空けます）</li>
         <li>線をクリック：選択（ラベル・向き・破線・色を編集）</li>
         <li><b>右クリック</b>：メニュー</li>
+        <li>線どうしが交差する箇所は、横方向の線が縦の線を細かい点線の半円で跨ぐ形で表示します</li>
         <li>背景をドラッグ：移動 ／ ホイール：拡大縮小</li>
         <li>Delete：削除 ／ Ctrl+Z：元に戻す ／ Ctrl+Y：やり直し ／ Esc：選択解除</li>
       </ul></div>`;
@@ -3009,6 +3292,8 @@ els.props.addEventListener('change', ev => {
   if (s && s.kind === 'nodes') return;
   if (!s) {
     if (f === 'swimlane') return setSwimlane(t.checked);
+    if (f === 'showEdgeNotes') return setShowEdgeNotes(t.checked);
+    if (f === 'flow-name' || f === 'flow-color') return editFlow(+t.dataset.i, f === 'flow-name' ? { name: t.value.trim() } : { color: t.value });
     if (f === 'lane-name') return renameLane(+t.dataset.i, t.value);
     if (f === 'lane-color') return setLaneColor(+t.dataset.i, t.value);
     if (f === 'lane-width') return setLaneWidth(+t.dataset.i, parseFloat(t.value));
@@ -3032,6 +3317,8 @@ els.props.addEventListener('change', ev => {
   } else {
     updateEdge(s.idx, e => {
       if (f === 'dashed') setOrDelete(e, 'style', t.checked ? 'dashed' : null);
+      else if (f === 'flow') setOrDelete(e, 'flow', t.value);
+      else if (f === 'enote') { setOrDelete(e, 'note', t.value); delete e.description; }
       else if (f === 'label') setOrDelete(e, 'label', t.value);
       else { e[f] = t.value; if (f === 'from' || f === 'to') delete e.route; }
     });
@@ -3057,6 +3344,9 @@ els.props.addEventListener('click', ev => {
   if (act === 'lane-down') return moveLane(li, 1);
   if (act === 'lane-del') return deleteLane(li);
   if (act === 'lane-add') return addLane();
+  if (act === 'flow-add') return addFlow();
+  if (act === 'flow-del') return deleteFlow(li);
+  if (act === 'flow-show') { const f = current.model.flows[li]; return f && setFlowFilter(flowFilter === f.id ? '' : f.id); }
   if (act === 'delete') deleteSelection();
   else if (act === 'arrange-sel') arrangeSelection();
   else if (act === 'reverse') updateEdge(s.idx, reverseEdge);
@@ -3067,6 +3357,8 @@ els.props.addEventListener('click', ev => {
 /* ===================== ツールバー ===================== */
 $('btnArrange').addEventListener('click', autoArrange);
 $('chkLane').addEventListener('change', e => setSwimlane(e.target.checked));
+$('chkENote').addEventListener('change', e => setShowEdgeNotes(e.target.checked));
+$('flowSel').addEventListener('change', e => setFlowFilter(e.target.value));
 $('btnArrangeSel').addEventListener('click', arrangeSelection);
 $('btnDel').addEventListener('click', deleteSelection);
 $('btnUndo').addEventListener('click', undo);
@@ -3320,6 +3612,8 @@ els.svg.addEventListener('pointerup', e => {
     return;
   }
   if (!d.moved) {
+    const lgi = d.target && d.target.closest && d.target.closest('.flow-legend-item');
+    if (lgi) return setFlowFilter(flowFilter === lgi.dataset.flow ? '' : lgi.dataset.flow);
     if (d.from) return d.additive ? toggleNodeSelection(d.from) : selectNode(d.from);
     const ei = edgeIdxOf(d.target);
     if (ei != null) return selectEdge(ei);
@@ -3500,6 +3794,8 @@ function render(doFit, fromHistory) {
   }
   state.doc = data; state.lastText = text;
   $('chkLane').checked = model.swimlane;
+  $('chkENote').checked = model.showEdgeNotes;
+  updateFlowSelect(model);
   if (!model.nodes.length) {
     els.viewport.textContent = ''; current = { model, res: { W: 200, H: 100, edges: [] } };
     showMsg('ノードがありません。上の「追加」ボタンでノードを作成できます。', 'warn');
