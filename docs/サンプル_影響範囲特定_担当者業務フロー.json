@@ -1,0 +1,637 @@
+{
+  "title": "影響範囲特定（疑義要因の区分）担当者別業務フロー（レーン版・たたき台）",
+  "direction": "TB",
+  "swimlane": true,
+  "lanes": [
+    "外注管理担当",
+    "製造係長",
+    "品証課長",
+    "品証担当",
+    "購買担当",
+    "生産技術担当",
+    "製造担当",
+    "生産管理担当",
+    "倉庫担当"
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "lane": "品証担当",
+      "label": "影響範囲特定の開始\n(トレースバック調査完了)",
+      "note": "前提：現品解析・製造履歴・部材ロット・工程条件・4M変更点の調査結果がそろっていること\n目標期限：要因区分の判定は不具合登録から1営業日以内、影響範囲の確定は3営業日以内"
+    },
+    {
+      "id": "sheet",
+      "type": "io",
+      "lane": "品証担当",
+      "label": "影響範囲特定シートを起票",
+      "note": "様式：影響範囲特定シート（様式例：QA-F-021）\n記入項目：不具合No.、品番、不良モード、疑わしい要因の候補、根拠データ、各ルートの担当者と期限\n品質管理システムの不具合No.と紐付けて保存"
+    },
+    {
+      "id": "single",
+      "type": "decision",
+      "lane": "品証担当",
+      "label": "要因を1区分に\n絞り込めた？",
+      "note": "絞り込めない場合（例：材料と加工条件のどちらか判別できない）は、該当しうる区分をすべて実施し、最後に範囲を合算（和集合）する"
+    },
+    {
+      "id": "multi",
+      "type": "process",
+      "lane": "品証課長",
+      "label": "複数ルートの並行調査を指示",
+      "note": "区分ごとに担当者と期限を割り当て、影響範囲特定シートに記入\n各ルートの結果は「影響範囲リスト作成」で合算する"
+    },
+    {
+      "id": "partfault",
+      "type": "decision",
+      "lane": "品証担当",
+      "label": "不良は部品単体の\n特性異常か？",
+      "note": "はい：部品そのものの寸法・材質・内部欠陥・表面処理などの異常\nいいえ：組付け・締結・溶接・塗装など、自社の組立工程で生じた異常\n判断根拠：現品解析の結果、部品単体での再測定結果"
+    },
+    {
+      "id": "procure",
+      "type": "decision",
+      "lane": "品証担当",
+      "label": "部品の調達区分は？",
+      "note": "BOM（PLM）の調達区分で確認\n購入：サプライヤー完成品として購入\n内製：自社工場で加工・成形\n外注加工：支給材を外注先で加工"
+    },
+    {
+      "id": "b_read",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "部品番・受入ロットNo.を\n現品ラベルから読取り",
+      "color": "#ecfccb",
+      "note": "現品ラベル・刻印が読めない場合は、ライン投入記録または同じ箱の残品ラベルから推定し、推定である旨を記録"
+    },
+    {
+      "id": "b_notice",
+      "type": "io",
+      "lane": "購買担当",
+      "label": "サプライヤーへ\nロット照会書を送付",
+      "color": "#ecfccb",
+      "note": "様式：不具合通知書兼ロット照会書\n照会内容：同一製造条件（材料ロット・設備・製造日）のロット範囲、当社への納入実績、サプライヤー側の在庫と輸送中の品\n回答期限：24時間以内"
+    },
+    {
+      "id": "b_reply",
+      "type": "decision",
+      "lane": "購買担当",
+      "label": "期限内に回答を\n受領した？"
+    },
+    {
+      "id": "b_remind",
+      "type": "process",
+      "lane": "購買担当",
+      "label": "督促・訪問確認",
+      "color": "#ecfccb",
+      "note": "電話で督促し、それでも回答がなければ訪問して現地で確認\n遅延は品証課長へ報告"
+    },
+    {
+      "id": "b_erp",
+      "type": "process",
+      "lane": "生産管理担当",
+      "label": "該当ロットの納入日・\n入庫数をERPで抽出",
+      "color": "#ecfccb",
+      "note": "サプライヤー回答のロット範囲に対応する当社受入ロットを、すべて抽出（入庫日、数量、保管場所）"
+    },
+    {
+      "id": "trace",
+      "type": "decision",
+      "lane": "生産管理担当",
+      "label": "投入時のバーコード\n読取り記録あり？",
+      "note": "はい：ロット管理品（MESに部品ロット → 製品シリアルの紐付けあり）\nいいえ：バルク品（ねじ・樹脂ペレット・塗料など）、または読取りの運用がない部品"
+    },
+    {
+      "id": "b_mes",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "MESで部品ロット→\n製品シリアルを検索",
+      "color": "#ecfccb",
+      "note": "検索結果をCSVで出力し、影響範囲特定シートに添付"
+    },
+    {
+      "id": "b_period",
+      "type": "process",
+      "lane": "製造係長",
+      "label": "部品箱切替・ピッキング\n記録から投入期間を推定",
+      "color": "#ecfccb",
+      "note": "ライン脇の部品箱切替記録、ピッキングリスト、作業日報から、投入開始と使い切りの日時を推定\nホッパー・タンク内の残量による前後ロットとの混合期間も考慮"
+    },
+    {
+      "id": "b_margin",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "推定期間に余裕を加算\n(例：前後1シフト)",
+      "color": "#ecfccb",
+      "note": "記録の不確かさを考慮し、推定期間の前後に余裕を持たせる\n加算した幅と理由をシートに記録"
+    },
+    {
+      "id": "b_stock",
+      "type": "process",
+      "lane": "倉庫担当",
+      "label": "未使用在庫の現品確認・\n保留票の貼付",
+      "color": "#ecfccb",
+      "note": "確認場所：受入倉庫、ライン脇、外注先への支給品、補給部品倉庫\n保留エリアへ移動し、ERP上も保留ステータスに変更"
+    },
+    {
+      "id": "b_match",
+      "type": "decision",
+      "lane": "倉庫担当",
+      "label": "帳簿と現品の\n数量は一致？"
+    },
+    {
+      "id": "b_diff",
+      "type": "process",
+      "lane": "倉庫担当",
+      "label": "差異の調査\n(払出・他ライン流用)",
+      "color": "#ecfccb",
+      "note": "払出記録の漏れ、他ライン・他品番への流用、紛失・廃棄を調査\n所在を特定できない数量は、出荷済みの扱いで範囲に含める"
+    },
+    {
+      "id": "o_ask",
+      "type": "io",
+      "lane": "外注管理担当",
+      "label": "外注先へ加工ロット・\n支給材ロットを照会",
+      "color": "#ffedd5",
+      "note": "照会内容：加工ロットと支給材ロットの対応、加工日、加工設備、外注先での検査記録\n回答期限：24時間以内"
+    },
+    {
+      "id": "o_check",
+      "type": "process",
+      "lane": "外注管理担当",
+      "label": "外注先の工程記録を確認\n(必要に応じて立会い)",
+      "color": "#ffedd5",
+      "note": "外注先の条件記録・検査記録を確認\n外注先で再委託（二次外注）していないかも確認"
+    },
+    {
+      "id": "o_stop",
+      "type": "process",
+      "lane": "外注管理担当",
+      "label": "外注先の在庫・仕掛の\n出荷停止を依頼",
+      "color": "#ffedd5",
+      "note": "外注先にある加工済み在庫・仕掛品・未加工の支給材を保留し、数量の報告を依頼"
+    },
+    {
+      "id": "m_lot",
+      "type": "process",
+      "lane": "製造担当",
+      "label": "現品票から製造ロット・\n設備No.を確認",
+      "color": "#e0e7ff",
+      "note": "部品の刻印、現品票、かんばんから、製造ロット、製造日、シフト、設備No.を特定"
+    },
+    {
+      "id": "m_tool",
+      "type": "process",
+      "lane": "生産技術担当",
+      "label": "金型・キャビティNo.／\n刃具No.を特定",
+      "color": "#e0e7ff",
+      "note": "成形品はキャビティNo.の刻印を確認し、特定キャビティだけの不良か判断\n加工品は刃具の交換履歴と照合"
+    },
+    {
+      "id": "m_insp",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "初物・終物・定期抜取の\n検査記録を照会",
+      "color": "#e0e7ff",
+      "note": "異常発生の前に最後に良品を確認した時点と、是正後に最初に良品を確認した時点を探す"
+    },
+    {
+      "id": "m_good",
+      "type": "decision",
+      "lane": "品証担当",
+      "label": "前後の良品確認\n記録あり？"
+    },
+    {
+      "id": "m_window",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "異常期間を確定\n(最終良品確認〜是正)",
+      "color": "#e0e7ff",
+      "note": "2つの良品確認時点にはさまれた期間を異常期間とする\nキャビティ単位で絞り込めた場合はその旨を記録"
+    },
+    {
+      "id": "m_reset",
+      "type": "process",
+      "lane": "生産技術担当",
+      "label": "前回の段取り・保全時点を\n保全記録から特定",
+      "color": "#e0e7ff",
+      "note": "良品確認の記録がない場合は、状態が確実にリセットされた時点（段取り替え、金型交換、刃具交換、設備保全）まで遡る"
+    },
+    {
+      "id": "m_list",
+      "type": "process",
+      "lane": "製造担当",
+      "label": "異常期間の\n部品製造ロット一覧を作成",
+      "color": "#e0e7ff",
+      "note": "生産実績（MES）から、該当期間・設備・金型で作った部品ロットと数量を抽出"
+    },
+    {
+      "id": "m_split",
+      "type": "process",
+      "lane": "生産管理担当",
+      "label": "中間倉庫の払出記録で\nロット分割・混合を確認",
+      "color": "#e0e7ff",
+      "note": "1つの部品ロットが複数の完成品ロットへ分割投入されていないか確認\n端数合わせによる他ロットとの混合、手直し品・再検査品の再投入も確認"
+    },
+    {
+      "id": "m_rest",
+      "type": "decision",
+      "lane": "生産管理担当",
+      "label": "中間在庫に\n残品あり？"
+    },
+    {
+      "id": "m_hold",
+      "type": "process",
+      "lane": "倉庫担当",
+      "label": "中間在庫を保留",
+      "color": "#e0e7ff"
+    },
+    {
+      "id": "m_fwd",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "部品ロット→製品シリアル\nをMESで検索",
+      "color": "#e0e7ff"
+    },
+    {
+      "id": "bom",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "BOM逆展開で\n他品番・補給品を抽出",
+      "note": "PLMで同じ部品番を使っている完成品番、補給部品（サービスパーツ）、他工場・関係会社への出荷分を抽出\n設計変更（ECN）の切替日と照合し、旧仕様品の混在も確認"
+    },
+    {
+      "id": "other",
+      "type": "decision",
+      "lane": "品証担当",
+      "label": "他品番での\n使用あり？"
+    },
+    {
+      "id": "otherreq",
+      "type": "process",
+      "lane": "品証課長",
+      "label": "他品番の担当へ\n並行調査を依頼",
+      "note": "他品番・他工場の品証担当へ、同じ手順での調査を依頼\n結果は同じ影響範囲リストに合算する"
+    },
+    {
+      "id": "a_start",
+      "type": "process",
+      "lane": "製造係長",
+      "label": "異常開始時点の特定\n(作業日報・設備アラーム)",
+      "color": "#fef9c3",
+      "note": "4M変更点、設備アラーム履歴、作業日報、SPCの変化点から、異常が始まった可能性のある最も早い時点を特定"
+    },
+    {
+      "id": "a_end",
+      "type": "process",
+      "lane": "製造係長",
+      "label": "是正完了時点の確認\n(是正後の良品確認記録)",
+      "color": "#fef9c3"
+    },
+    {
+      "id": "a_mes",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "MESで期間内の\n工程通過シリアルを抽出",
+      "color": "#fef9c3",
+      "note": "該当する工程・設備を通過した製品シリアルを抽出し、CSVで出力"
+    },
+    {
+      "id": "a_para",
+      "type": "decision",
+      "lane": "品証担当",
+      "label": "並行ライン・応援生産で\n同条件の設備あり？",
+      "note": "同じ型式の設備、同じ治具・プログラムを使っている他ライン、応援生産の実績を確認"
+    },
+    {
+      "id": "a_add",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "並行ライン分を追加抽出",
+      "color": "#fef9c3"
+    },
+    {
+      "id": "a_rework",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "手直し・再投入品を\n修理記録から追加",
+      "color": "#fef9c3",
+      "note": "期間外に製造された製品でも、該当工程で手直し・再加工・再検査されたものは対象に加える\n修理返却品の再出荷分も確認"
+    },
+    {
+      "id": "list",
+      "type": "io",
+      "lane": "品証担当",
+      "label": "影響範囲リストを作成\n(確度付き)",
+      "note": "様式：影響範囲リスト（Excel）\n項目：完成品番、製品ロット／シリアル、部品ロット、数量、製造日、抽出根拠、確度（確定／推定）\n推定のものは安全側に倒して対象に含める"
+    },
+    {
+      "id": "sample",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "境界ロットのサンプル検査\n(前後各n=5 等)",
+      "note": "範囲の境界のすぐ外側（直前・直後のロット）から抜き取り、不良モードに対応する検査を実施\n抜取数は製品のリスクに応じて品証課長が決める"
+    },
+    {
+      "id": "outside",
+      "type": "decision",
+      "lane": "品証担当",
+      "label": "境界外サンプルに\n不良あり？"
+    },
+    {
+      "id": "widen",
+      "type": "process",
+      "lane": "品証担当",
+      "label": "範囲を1段階拡大して\n再抽出",
+      "note": "起点・終点を次の良品確認時点またはリセット時点まで広げる"
+    },
+    {
+      "id": "approve",
+      "type": "decision",
+      "lane": "品証課長",
+      "label": "影響範囲を承認？",
+      "note": "確認観点：抽出根拠の妥当性、推定部分の余裕幅、ルートの漏れ（補給品・他工場・外注先）"
+    },
+    {
+      "id": "send",
+      "type": "io",
+      "lane": "品証担当",
+      "label": "影響範囲リストを配信\n(営業・生管・倉庫・購買)",
+      "note": "品質管理システムに登録し、関係部署へメールで通知\n以降、所在確認・出荷停止・選別の作業はこのリストを正本として行う"
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "lane": "品証担当",
+      "label": "所在確認・封じ込めへ"
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "sheet"
+    },
+    {
+      "from": "sheet",
+      "to": "single"
+    },
+    {
+      "from": "single",
+      "to": "partfault",
+      "label": "はい"
+    },
+    {
+      "from": "single",
+      "to": "multi",
+      "label": "いいえ"
+    },
+    {
+      "from": "multi",
+      "to": "partfault",
+      "label": "各ルートを並行実施"
+    },
+    {
+      "from": "partfault",
+      "to": "procure",
+      "label": "はい"
+    },
+    {
+      "from": "partfault",
+      "to": "a_start",
+      "label": "いいえ（組立工程）"
+    },
+    {
+      "from": "procure",
+      "to": "b_read",
+      "label": "購入"
+    },
+    {
+      "from": "procure",
+      "to": "m_lot",
+      "label": "内製"
+    },
+    {
+      "from": "procure",
+      "to": "o_ask",
+      "label": "外注加工"
+    },
+    {
+      "from": "b_read",
+      "to": "b_notice"
+    },
+    {
+      "from": "b_notice",
+      "to": "b_reply"
+    },
+    {
+      "from": "b_reply",
+      "to": "b_erp",
+      "label": "はい"
+    },
+    {
+      "from": "b_reply",
+      "to": "b_remind",
+      "label": "いいえ"
+    },
+    {
+      "from": "b_remind",
+      "to": "b_reply"
+    },
+    {
+      "from": "b_erp",
+      "to": "trace"
+    },
+    {
+      "from": "o_ask",
+      "to": "o_check"
+    },
+    {
+      "from": "o_check",
+      "to": "o_stop"
+    },
+    {
+      "from": "o_stop",
+      "to": "trace"
+    },
+    {
+      "from": "trace",
+      "to": "b_mes",
+      "label": "はい"
+    },
+    {
+      "from": "trace",
+      "to": "b_period",
+      "label": "いいえ"
+    },
+    {
+      "from": "b_period",
+      "to": "b_margin"
+    },
+    {
+      "from": "b_mes",
+      "to": "b_stock"
+    },
+    {
+      "from": "b_margin",
+      "to": "b_stock"
+    },
+    {
+      "from": "b_stock",
+      "to": "b_match"
+    },
+    {
+      "from": "b_match",
+      "to": "bom",
+      "label": "はい"
+    },
+    {
+      "from": "b_match",
+      "to": "b_diff",
+      "label": "いいえ"
+    },
+    {
+      "from": "b_diff",
+      "to": "bom"
+    },
+    {
+      "from": "m_lot",
+      "to": "m_tool"
+    },
+    {
+      "from": "m_tool",
+      "to": "m_insp"
+    },
+    {
+      "from": "m_insp",
+      "to": "m_good"
+    },
+    {
+      "from": "m_good",
+      "to": "m_window",
+      "label": "はい"
+    },
+    {
+      "from": "m_good",
+      "to": "m_reset",
+      "label": "いいえ"
+    },
+    {
+      "from": "m_window",
+      "to": "m_list"
+    },
+    {
+      "from": "m_reset",
+      "to": "m_list"
+    },
+    {
+      "from": "m_list",
+      "to": "m_split"
+    },
+    {
+      "from": "m_split",
+      "to": "m_rest"
+    },
+    {
+      "from": "m_rest",
+      "to": "m_hold",
+      "label": "はい"
+    },
+    {
+      "from": "m_rest",
+      "to": "m_fwd",
+      "label": "いいえ"
+    },
+    {
+      "from": "m_hold",
+      "to": "m_fwd"
+    },
+    {
+      "from": "m_fwd",
+      "to": "bom"
+    },
+    {
+      "from": "bom",
+      "to": "other"
+    },
+    {
+      "from": "other",
+      "to": "otherreq",
+      "label": "はい"
+    },
+    {
+      "from": "other",
+      "to": "list",
+      "label": "いいえ"
+    },
+    {
+      "from": "otherreq",
+      "to": "list"
+    },
+    {
+      "from": "a_start",
+      "to": "a_end"
+    },
+    {
+      "from": "a_end",
+      "to": "a_mes"
+    },
+    {
+      "from": "a_mes",
+      "to": "a_para"
+    },
+    {
+      "from": "a_para",
+      "to": "a_add",
+      "label": "はい"
+    },
+    {
+      "from": "a_para",
+      "to": "a_rework",
+      "label": "いいえ"
+    },
+    {
+      "from": "a_add",
+      "to": "a_rework"
+    },
+    {
+      "from": "a_rework",
+      "to": "list"
+    },
+    {
+      "from": "list",
+      "to": "sample"
+    },
+    {
+      "from": "sample",
+      "to": "outside"
+    },
+    {
+      "from": "outside",
+      "to": "widen",
+      "label": "はい"
+    },
+    {
+      "from": "outside",
+      "to": "approve",
+      "label": "いいえ"
+    },
+    {
+      "from": "widen",
+      "to": "list"
+    },
+    {
+      "from": "approve",
+      "to": "send",
+      "label": "はい"
+    },
+    {
+      "from": "approve",
+      "to": "list",
+      "label": "いいえ（差戻し）"
+    },
+    {
+      "from": "send",
+      "to": "end"
+    }
+  ]
+}
